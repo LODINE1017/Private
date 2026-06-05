@@ -376,11 +376,22 @@ def generate():
 
     file_url = body["file_url"]
 
-    # 2. 下载报价单
-    try:
-        file_bytes = requests.get(file_url, timeout=60).content
-    except Exception as e:
-        return jsonify({"error": f"文件下载失败：{str(e)}"}), 400
+    # 2. 下载报价单（带重试，支持 Dify 签名链接）
+    file_bytes = None
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Accept": "*/*",
+    }
+    for attempt in range(3):
+        try:
+            resp = requests.get(file_url, timeout=120, headers=headers, allow_redirects=True)
+            resp.raise_for_status()
+            file_bytes = resp.content
+            break
+        except Exception as e:
+            last_error = str(e)
+            if attempt == 2:
+                return jsonify({"error": f"文件下载失败（已重试3次）：{last_error}"}), 400
 
     # 3. 构建模板
     wb = build_template()
