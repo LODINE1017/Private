@@ -369,6 +369,8 @@ def upload_to_fileio(wb: Workbook, filename: str) -> str:
 
 @app.route("/generate", methods=["POST"])
 def generate():
+    import traceback
+
     # 1. 解析请求
     body = request.get_json(silent=True)
     if not body or "file_url" not in body:
@@ -376,40 +378,58 @@ def generate():
 
     file_url = body["file_url"]
 
-    # 2. 下载报价单（带重试，支持 Dify 签名链接）
-    file_bytes = None
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Accept": "*/*",
-    }
-    for attempt in range(3):
-        try:
-            resp = requests.get(file_url, timeout=120, headers=headers, allow_redirects=True)
-            resp.raise_for_status()
-            file_bytes = resp.content
-            break
-        except Exception as e:
-            last_error = str(e)
-            if attempt == 2:
-                return jsonify({"error": f"文件下载失败（已重试3次）：{last_error}"}), 400
+    # 2. 下载报价单
+    try:
+        headers = {"User-Agent": "Mozilla/5.0", "Accept": "*/*"}
+        resp = requests.get(file_url, timeout=120, headers=headers, allow_redirects=True)
+        resp.raise_for_status()
+        file_bytes = resp.content
+    except Exception as e:
+        return jsonify({
+            "error": "文件下载失败",
+            "detail": str(e),
+            "trace": traceback.format_exc()
+        }), 400
 
     # 3. 构建模板
-    wb = build_template()
+    try:
+        wb = build_template()
+    except Exception as e:
+        return jsonify({
+            "error": "模板构建失败",
+            "detail": str(e),
+            "trace": traceback.format_exc()
+        }), 500
 
     # 4. 提取数据
     try:
         extracted = extract_data(file_bytes)
     except Exception as e:
-        return jsonify({"error": f"数据提取失败：{str(e)}"}), 500
+        return jsonify({
+            "error": "数据提取失败",
+            "detail": str(e),
+            "trace": traceback.format_exc()
+        }), 500
 
     # 5. 填充数据
-    wb = fill_template(wb, extracted)
+    try:
+        wb = fill_template(wb, extracted)
+    except Exception as e:
+        return jsonify({
+            "error": "数据填充失败",
+            "detail": str(e),
+            "trace": traceback.format_exc()
+        }), 500
 
     # 6. 上传并返回链接
     try:
         download_url = upload_to_fileio(wb, extracted["final_filename"])
     except Exception as e:
-        return jsonify({"error": f"文件上传失败：{str(e)}"}), 500
+        return jsonify({
+            "error": "文件上传失败",
+            "detail": str(e),
+            "trace": traceback.format_exc()
+        }), 500
 
     return jsonify({"download_url": download_url})
 
